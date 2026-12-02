@@ -12,7 +12,7 @@ export default class FilePanel extends Files {
 
   current(context) { return this.context === context && this.fileKey() === context.key; }
 
-  fileKey() { const p = props() ?? {}; return JSON.stringify([p.path, p.on ?? null]); }
+  fileKey() { const p = props() ?? {}; return JSON.stringify([p.path, p.on ?? null, p.position ?? null]); }
 
   refresh(cx) {
     const p = props() ?? {}, key = this.fileKey();
@@ -25,7 +25,7 @@ export default class FilePanel extends Files {
     if (this.invalid) { this.show(null); return; }
     this.root = path.slice(0, windows && split === 2 ? split + 1 : split) || "/";
     this.on = p.on ?? null;
-    this.show(path.slice(split + 1), cx);
+    this.show(path.slice(split + 1), cx, p.position);
   }
 
   render(cx) {

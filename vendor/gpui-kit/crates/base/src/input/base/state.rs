@@ -489,6 +489,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) scroll_handle: ScrollHandle,
     /// The deferred scroll offset to apply on next layout.
     pub(crate) deferred_scroll_offset: Option<Point<Pixels>>,
+    pub(super) reveal_initial_cursor: bool,
     /// The size of the scrollable content.
     pub(crate) scroll_size: gpui::Size<Pixels>,
     pub(super) editor_scrollbar_snapshot: Cell<Option<EditorScrollbarSnapshot>>,
@@ -860,6 +861,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             longest_line_width: Cell::new(None),
             editor_paddings: Edges::default(),
             deferred_scroll_offset: None,
+            reveal_initial_cursor: false,
             placeholder: SharedString::default(),
             mask_pattern: MaskPattern::default(),
             mask_pattern_set: false,
@@ -1384,6 +1386,15 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn cursor_position(&self) -> Position {
         let offset = self.cursor();
         self.text.offset_to_position(offset)
+    }
+
+    /// Place the cursor before the editor's first layout, without focusing it.
+    pub fn set_initial_position(&mut self, mut position: Position, cx: &mut Context<Self>) {
+        position.line = position.line.min(self.text.lines_len().saturating_sub(1) as u32);
+        let offset = self.text.position_to_offset(&position).min(self.text.line_end_offset(position.line as usize));
+        self.move_to(offset, None, cx);
+        self.update_preferred_column();
+        self.reveal_initial_cursor = true;
     }
 
     /// Set (0-based) [`Position`] of the cursor.

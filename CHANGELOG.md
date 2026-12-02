@@ -4,6 +4,12 @@
 
 ### New
 - **Open paths from terminal and agent output.** Cmd-click on macOS or Ctrl-click elsewhere opens a directory in Files or opens a file in a preview tab. SSH paths open on the terminal's machine.
+- **Jump to a file's source line.** Click a path ending in `:line`, `:line:column`, `:start-end` or `#Lstart-Lend` with the link modifier. The read-only Tab opens at that location.
+
+### Fixed
+- A terminal printing a large amount of output no longer blocks the window.
+- A terminal block survives a lost stream, and saving a workspace preserves layout fields written by newer clients.
+- Closing a tab keeps child agents started with `--outlive-parent` running on cores that support the current child-lifetime rules.
 
 ## [0.1.13.15] - 2026-11-26
 <!-- spotlight macos -->

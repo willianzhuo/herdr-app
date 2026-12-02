@@ -61,6 +61,9 @@ Cmd-click on macOS or Ctrl-click elsewhere opens a path in terminal or agent
 output. Directories open in the right Files panel and files open in read-only
 tabs. Paths resolve on the source terminal's machine and relative paths use
 its working directory. Web links open in the system browser.
+When a link includes a location (`file.rs:42`, `file.rs:42:7`,
+`file.rs:42-50` or `file.rs#L42-L50`), the tab opens in source view at
+that position or at the first line of the range.
 Traex labels in Agents, tabs and pane headers resolve the process's own saved
 session name with a read-only probe on its machine; they refresh about every
 five seconds and fall back to its terminal title when metadata is unavailable.

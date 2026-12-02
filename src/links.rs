@@ -3,11 +3,11 @@
 
 use fancy_regex::Regex;
 use std::borrow::Cow;
-use std::ops::Range;
+use std::{num::NonZeroU32, ops::Range};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// Ghostty's default link pattern (`src/config/url.zig`), unchanged.
+/// Ghostty's default link pattern plus filename-only diagnostic references.
 static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     let schemes = r"https?://|mailto:|ftp://|file:|ssh:|git://|ssh://|tel:|magnet:|ipfs://|ipns://|gemini://|gopher://|news:";
     let ipv6 = r"(?:\[[:0-9a-fA-F]+(?:[:0-9a-fA-F]*)+\](?::[0-9]+)?)";
@@ -26,7 +26,8 @@ static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         "{rooted}(?:{dotted}{path_chars}+{dotted_spaces}{no_trailing_colon}|{undotted}{path_chars}+{any_spaces}{no_trailing_colon})"
     );
     let bare_path = format!(r"{dotted}(?<!\$\d*)(?<!\w)[\w][\w\-.]*\/{path_chars}+{no_trailing_colon}");
-    Regex::new(&format!("{scheme_url}|{rooted_path}|{bare_path}")).expect("link pattern")
+    let named_reference = r"(?<![\w/])[\w.-]+\.[\w.-]+(?::[0-9]+(?::[0-9]+|-[0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)(?![\w/])";
+    Regex::new(&format!("{scheme_url}|{rooted_path}|{bare_path}|{named_reference}")).expect("link pattern")
 });
 
 /// The link in `text` that covers byte `at`.
@@ -70,7 +71,21 @@ pub fn terminal_address<'a>(word: &str, source: &str, live: impl IntoIterator<It
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Url(String),
-    File(PathBuf),
+    File(PathLink),
+}
+
+/// A path under the source terminal's cwd. A remote path is still unverified.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathLink {
+    path: PathBuf,
+    position: Option<FilePosition>,
+}
+
+/// One-based diagnostic coordinates. A line range opens its first line.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct FilePosition {
+    line: NonZeroU32,
+    column: Option<NonZeroU32>,
 }
 
 /// What a link opens in a local terminal. Remote paths are checked on click.
@@ -94,11 +109,14 @@ pub fn resolve_on(link: &str, cwd: Option<&Path>, remote: bool) -> Option<Target
     if !uri && is_uri(link) {
         return Some(Target::Url(link.to_owned()));
     }
+    let anchor = uri.then(|| link.split_once('#')).flatten().and_then(|(_, fragment)| line_anchor(fragment));
     let link = if uri { Cow::Owned(file_uri_path(&link[5..])?) } else { Cow::Borrowed(link) };
     if remote {
-        return Some(Target::File(PathBuf::from(link.as_ref())));
+        return Some(Target::File(PathLink { path: PathBuf::from(link.as_ref()), position: anchor }));
     }
-    candidates(&link).into_iter().find_map(|link| local_path(link, cwd).map(Target::File))
+    candidates(&link).into_iter().find_map(|(link, position)| {
+        local_path(link, cwd).map(|path| Target::File(PathLink { path, position: anchor.or(position) }))
+    })
 }
 
 fn file_uri_path(uri: &str) -> Option<String> {
@@ -150,23 +168,53 @@ fn local_path(link: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 
 /// Prefer a literal path (including spaces or a numeric suffix). When that
 /// misses, drop common Agent line references and trailing prose.
-fn candidates(word: &str) -> Vec<&str> {
-    let mut out = vec![word];
+fn candidates(word: &str) -> Vec<(&str, Option<FilePosition>)> {
+    let mut out = vec![(word, None)];
     let mut text = word.trim_end();
     for _ in 0..8 {
-        let mut suffix = text;
-        for _ in 0..4 {
-            if !suffix.is_empty() && !out.contains(&suffix) { out.push(suffix); }
-            if let Some(bare) = suffix.strip_suffix('.').filter(|s| !s.ends_with('/') && !s.ends_with('.')) {
-                suffix = bare;
-            } else if let Some((bare, _)) = suffix.rsplit_once(':').filter(|(_, s)| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
-                suffix = bare;
-            } else { break; }
+        let stripped = text.strip_suffix('.').filter(|s| !s.ends_with(['/', '.'])).unwrap_or(text);
+        for spelling in [text, stripped] {
+            if !spelling.is_empty() && !out.iter().any(|(path, _)| *path == spelling) {
+                out.push((spelling, None));
+            }
+        }
+        if let Some((path, position)) = file_reference(stripped)
+            && !path.is_empty() && !out.iter().any(|(p, _)| *p == path)
+        {
+            out.push((path, Some(position)));
         }
         let Some((left, _)) = text.rsplit_once(' ') else { break };
         text = left.trim_end();
     }
     out
+}
+
+fn line_anchor(fragment: &str) -> Option<FilePosition> {
+    Some(FilePosition { line: range_start(fragment.strip_prefix('L')?)?, column: None })
+}
+
+fn range_start(text: &str) -> Option<NonZeroU32> {
+    let Some((start, end)) = text.split_once('-') else { return text.parse().ok() };
+    let start: NonZeroU32 = start.parse().ok()?;
+    let end: NonZeroU32 = end.strip_prefix('L').unwrap_or(end).parse().ok()?;
+    (start <= end).then_some(start)
+}
+
+fn file_reference(text: &str) -> Option<(&str, FilePosition)> {
+    if let Some((path, anchor)) = text.rsplit_once('#')
+        && let Some(position) = line_anchor(anchor)
+    {
+        return Some((path, position));
+    }
+    let (path, suffix) = text.rsplit_once(':')?;
+    let line = range_start(suffix)?;
+    if !suffix.contains('-')
+        && let Some((path, row)) = path.rsplit_once(':')
+        && let Ok(row) = row.parse()
+    {
+        return Some((path, FilePosition { line: row, column: Some(line) }));
+    }
+    Some((path, FilePosition { line, column: None }))
 }
 
 /// A file to preview, or the directory to show in Files.
@@ -175,29 +223,31 @@ pub struct Location {
     pub folder: String,
     pub file: Option<String>,
     pub path: String,
+    pub position: Option<FilePosition>,
 }
 
-pub fn open_path(path: &Path, cwd: Option<&Path>, machine: Option<&str>) -> Result<Location, String> {
-    let path = path.to_str().ok_or("Path is not UTF-8")?;
+pub fn open_path(link: &PathLink, cwd: Option<&Path>, machine: Option<&str>) -> Result<Location, String> {
     if let Some(machine) = machine {
-        return remote_path(path, cwd.and_then(Path::to_str), machine);
+        return remote_path(link, cwd.and_then(Path::to_str), machine);
     }
-    let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let path = std::fs::canonicalize(&link.path).map_err(|e| e.to_string())?;
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     let full = path.to_str().ok_or("Path is not UTF-8")?.to_owned();
     if meta.is_dir() {
-        return Ok(Location { folder: full.clone(), file: None, path: full });
+        return Ok(Location { folder: full.clone(), file: None, path: full, position: None });
     }
     if !meta.is_file() { return Err("Path does not name a file or directory".into()); }
     let folder = path.parent().and_then(Path::to_str).ok_or("File has no parent directory")?.to_owned();
     let name = path.file_name().and_then(|name| name.to_str()).ok_or("File has no name")?.to_owned();
-    Ok(Location { folder, file: Some(name), path: full })
+    Ok(Location { folder, file: Some(name), path: full, position: link.position })
 }
 
 const POSIX_PATH_CHECK: &str = r#"
 base=$1; shift
 unset CDPATH
+n=0
 for path do
+  n=$((n+1))
   case "$path" in
     /*) full=$path ;;
     '~'|'$HOME') full=$HOME ;;
@@ -207,29 +257,32 @@ for path do
        full=${base%/}/${path#\$PWD/} ;;
   esac
   if [ -d "$full" ]; then
-    cd -P "$full" && printf 'd\0%s\0\0%s' "$PWD" "$PWD"
+    cd -P "$full" && printf 'd\0%s\0\0%s\0%s' "$PWD" "$PWD" "$n"
     exit
   fi
   if [ -f "$full" ]; then
-    cd -P "${full%/*}/" && printf 'f\0%s\0%s\0%s' "$PWD" "${full##*/}" "${PWD%/}/${full##*/}"
+    cd -P "${full%/*}/" && printf 'f\0%s\0%s\0%s\0%s' "$PWD" "${full##*/}" "${PWD%/}/${full##*/}" "$n"
     exit
   fi
 done
 exit 1
 "#;
 
-fn remote_path(path: &str, cwd: Option<&str>, machine: &str) -> Result<Location, String> {
+fn remote_path(link: &PathLink, cwd: Option<&str>, machine: &str) -> Result<Location, String> {
     use crate::mods::run_remote_with_limit;
     let limit = std::time::Duration::from_secs(8);
     let base = cwd.unwrap_or_default();
-    let paths = candidates(path);
-    let args = ["-c", POSIX_PATH_CHECK, "herdr-path", base].into_iter().chain(paths.iter().copied()).map(str::to_owned).collect::<Vec<_>>();
+    let paths = candidates(link.path.to_str().ok_or("Path is not UTF-8")?);
+    let spellings = || paths.iter().map(|(path, _)| *path);
+    let args = ["-c", POSIX_PATH_CHECK, "herdr-path", base].into_iter().chain(spellings()).map(str::to_owned).collect::<Vec<_>>();
     let (code, out, _) = match run_remote_with_limit(machine, "sh", &args, None, limit) {
         Err(error) if error.contains("cannot start sh: program not found") => {
             let mut script = String::from(r#"
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 & { param($base)
+    $n = 0
     foreach ($path in $args) {
+        $n++
         if ($path -eq '~' -or $path -eq '$HOME') { $path = $HOME }
         elseif ($path.StartsWith('~/') -or $path.StartsWith('~\') -or $path.StartsWith('$HOME/')) {
             $path = [IO.Path]::Combine($HOME, $path.Substring($path.IndexOfAny('/\'.ToCharArray()) + 1))
@@ -245,14 +298,14 @@ fn remote_path(path: &str, cwd: Option<&str>, machine: &str) -> Result<Location,
             $parts = @('f', $item.DirectoryName, $item.Name, $item.FullName)
         }
         else { continue }
-        [Console]::Write(($parts -join [char]0))
+        [Console]::Write((($parts + $n) -join [char]0))
         exit 0
     }
     exit 1
 }
 "#);
             // Keep script data literal, including PowerShell's curly quotes.
-            for arg in std::iter::once(base).chain(paths) {
+            for arg in std::iter::once(base).chain(spellings()) {
                 script.push_str(" '");
                 for ch in arg.chars() {
                     if matches!(ch, '\'' | '‘' | '’' | '‚' | '‛') { script.push(ch); }
@@ -265,17 +318,23 @@ fn remote_path(path: &str, cwd: Option<&str>, machine: &str) -> Result<Location,
         result => result,
     }?;
     if code != 0 { return Err(format!("Path not found on {machine}")); }
-    parse_location(out)
+    parse_location(out, &paths, link.position)
 }
 
-fn parse_location(out: Vec<u8>) -> Result<Location, String> {
+fn parse_location(out: Vec<u8>, paths: &[(&str, Option<FilePosition>)], anchor: Option<FilePosition>) -> Result<Location, String> {
     let text = String::from_utf8(out).map_err(|_| "Path is not UTF-8")?;
     let fields: Vec<_> = text.split('\0').collect();
+    let invalid = || "The machine returned an invalid path".to_owned();
     match fields.as_slice() {
-        [kind @ ("d" | "f"), folder, name, path] if !folder.is_empty() && !path.is_empty() => Ok(Location {
-            folder: (*folder).to_owned(), file: (*kind == "f").then(|| (*name).to_owned()), path: (*path).to_owned(),
-        }),
-        _ => Err("The machine returned an invalid path".into()),
+        [kind @ ("d" | "f"), folder, name, path, n] if !folder.is_empty() && !path.is_empty() => {
+            let index = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).ok_or_else(invalid)?;
+            let (_, position) = paths.get(index).ok_or_else(invalid)?;
+            Ok(Location {
+                folder: (*folder).to_owned(), file: (*kind == "f").then(|| (*name).to_owned()), path: (*path).to_owned(),
+                position: (*kind == "f").then(|| anchor.or(*position)).flatten(),
+            })
+        }
+        _ => Err(invalid()),
     }
 }
 
@@ -333,6 +392,14 @@ fn open_system(arg: &std::ffi::OsStr) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn position(line: u32, column: Option<u32>) -> FilePosition {
+        FilePosition { line: NonZeroU32::new(line).unwrap(), column: column.and_then(NonZeroU32::new) }
+    }
+
+    fn file(path: impl Into<PathBuf>, position: Option<FilePosition>) -> Target {
+        Target::File(PathLink { path: path.into(), position })
+    }
 
     fn first(text: &str) -> Option<&str> {
         PATTERN.find(text).unwrap().map(|m| m.as_str())
@@ -449,15 +516,15 @@ mod tests {
 
     #[test]
     fn file_uris_use_the_source_machine() {
-        for (link, path) in [
-            ("file:///tmp/Notes%20%23%E8%B5%84%E6%96%99.md#L5", "/tmp/Notes #资料.md"),
-            ("file://remote/opt/work/", "/opt/work/"),
-            ("file:///C:/Work/README.md", "C:/Work/README.md"),
+        for (link, path, at) in [
+            ("file:///tmp/Notes%20%23%E8%B5%84%E6%96%99.md#L5-L7", "/tmp/Notes #资料.md", Some(position(5, None))),
+            ("file://remote/opt/work/", "/opt/work/", None),
+            ("file:///C:/Work/README.md", "C:/Work/README.md", None),
         ] {
-            assert_eq!(resolve_on(link, None, true), Some(Target::File(path.into())));
+            assert_eq!(resolve_on(link, None, true), Some(file(path, at)));
         }
         assert_eq!(resolve_on("file:///tmp/%00", None, true), None);
-        assert_eq!(resolve_on("README.md:42", None, true), Some(Target::File("README.md:42".into())));
+        assert_eq!(resolve_on("README.md:42", None, true), Some(file("README.md:42", None)));
     }
 
     #[test]
@@ -469,20 +536,24 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&file, "").unwrap();
         let check = |link: &str| {
+            let paths = candidates(link);
             let out = std::process::Command::new("sh")
                 .args(["-c", POSIX_PATH_CHECK, "herdr-path", cwd.to_str().unwrap()])
-                .args(candidates(link))
+                .args(paths.iter().map(|(path, _)| path))
                 .output().unwrap();
             assert!(out.status.success());
-            parse_location(out.stdout).unwrap()
+            parse_location(out.stdout, &paths, None).unwrap()
         };
         let actual_folder = folder.canonicalize().unwrap().to_str().unwrap().to_owned();
-        assert_eq!(check("./Notes Folder"), Location { folder: actual_folder.clone(), file: None, path: actual_folder.clone() });
+        assert_eq!(check("./Notes Folder"), Location { folder: actual_folder.clone(), file: None, path: actual_folder.clone(), position: None });
         assert_eq!(check("$PWD/Notes Folder/Read me $(literal).md:42:7."), Location {
             folder: actual_folder,
             file: Some("Read me $(literal).md".into()),
             path: file.canonicalize().unwrap().to_str().unwrap().into(),
+            position: Some(position(42, Some(7))),
         });
+        std::fs::write(folder.join("Read me $(literal).md#L42"), "").unwrap();
+        assert_eq!(check("./Notes Folder/Read me $(literal).md#L42").position, None);
         std::fs::remove_dir_all(cwd).unwrap();
     }
 
@@ -494,6 +565,9 @@ mod tests {
         assert_eq!(find(text, 16).map(|r| &text[r]), Some("https://a.com"));
         assert_eq!(find(text, 17), None);
         assert_eq!(find(text, 25).map(|r| &text[r]), Some("/tmp/x.txt."));
+        for reference in ["README.md:42:7", "README.md:42-51", "README.md#L42-L51"] {
+            assert_eq!(find(reference, reference.len() - 1).map(|r| &reference[r]), Some(reference));
+        }
     }
 
     #[test]
@@ -553,14 +627,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("herdr-links-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/main.rs"), "").unwrap();
-        let file = Target::File(dir.join("src/main.rs"));
-        assert_eq!(resolve("src/main.rs", Some(&dir)), Some(file.clone()));
-        assert_eq!(resolve("src/main.rs:42:7", Some(&dir)), Some(file.clone()));
-        assert_eq!(resolve("src/main.rs.", Some(&dir)), Some(file.clone()));
-        assert_eq!(resolve("src/.", Some(&dir)), Some(Target::File(dir.join("src/."))));
-        assert_eq!(resolve("src/..", Some(&dir)), Some(Target::File(dir.join("src/.."))));
-        assert_eq!(resolve("$PWD/src/main.rs", Some(&dir)), Some(file.clone()));
-        assert_eq!(resolve(dir.join("src/main.rs").to_str().unwrap(), None), Some(file));
+        let expected = file(dir.join("src/main.rs"), None);
+        assert_eq!(resolve("src/main.rs", Some(&dir)), Some(expected.clone()));
+        for reference in ["src/main.rs:42:7", "src/main.rs:42-57", "src/main.rs#L42-L57"] {
+            let column = reference.ends_with(":7").then_some(7);
+            assert_eq!(resolve(reference, Some(&dir)), Some(file(dir.join("src/main.rs"), Some(position(42, column)))));
+        }
+        assert_eq!(resolve("src/main.rs.", Some(&dir)), Some(expected.clone()));
+        assert_eq!(resolve("src/.", Some(&dir)), Some(file(dir.join("src/."), None)));
+        assert_eq!(resolve("src/..", Some(&dir)), Some(file(dir.join("src/.."), None)));
+        assert_eq!(resolve("$PWD/src/main.rs", Some(&dir)), Some(expected.clone()));
+        assert_eq!(resolve(dir.join("src/main.rs").to_str().unwrap(), None), Some(expected));
         assert_eq!(resolve("src/gone.rs", Some(&dir)), None);
         assert_eq!(resolve("src/main.rs", None), None);
         assert_eq!(resolve("https://a.com/x", None), Some(Target::Url("https://a.com/x".into())));
@@ -568,7 +645,7 @@ mod tests {
         {
             let dotted = dir.join("src/main.rs.");
             std::fs::write(&dotted, "").unwrap();
-            assert_eq!(resolve("src/main.rs.", Some(&dir)), Some(Target::File(dotted)));
+            assert_eq!(resolve("src/main.rs.", Some(&dir)), Some(file(dotted, None)));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

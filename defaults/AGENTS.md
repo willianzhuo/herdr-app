@@ -250,6 +250,8 @@ the highlighted line shows where it will land.
   opens in the right Files panel and a file opens in a read-only tab. Herdr
   resolves relative paths from the source terminal's working directory on
   its local or SSH machine. Web URLs open in the system browser.
+  `file.rs:42:7`, `file.rs:42-50` and `file.rs#L42-L50` open the
+  source at the given line and column or the first line of the range.
 - **Agent navigation order** belongs to the mods. A mod displaying agents calls
   `setAgentOrder(list.map(a => a.address))` on render so `agent.next` /
   `agent.prev` follow its list.

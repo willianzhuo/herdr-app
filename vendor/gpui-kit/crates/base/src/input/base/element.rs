@@ -2586,6 +2586,16 @@ impl<M: InputModeKind> Element for TextElement<M> {
         }
 
         let line_height = window.line_height();
+        if self.state.read(cx).reveal_initial_cursor {
+            self.state.update(cx, |state, _| {
+                state.reveal_initial_cursor = false;
+                let cursor = state.text.offset_to_point(state.cursor());
+                let row = state.display_map.buffer_pos_to_display_pos(crate::input::BufferPoint::new(cursor.row, cursor.column)).row;
+                let bottom = (bounds.size.height - line_height * state.display_map.wrap_row_count()).min(px(0.));
+                let top = -(line_height * row.saturating_sub(2));
+                state.scroll_handle.set_offset(point(px(0.), top.max(bottom)));
+            });
+        }
         let token_elements = self.measure_tokens(
             (bounds.size.width - line_number_width - RIGHT_MARGIN).max(px(1.)),
             line_height,

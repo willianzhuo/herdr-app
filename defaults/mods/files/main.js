@@ -256,10 +256,11 @@ export default class Files extends View {
     cx.notify();
   }
 
-  show(path, cx) {
+  show(path, cx, position) {
     this.fileRequest = (this.fileRequest ?? 0) + 1;
     this.code?.release(); this.code = null; this.text = null; this.file = path; this.fileError = null;
-    this.markdown = Boolean(path && markdownFile(path)); this.mode = "preview";
+    this.position = position;
+    this.markdown = Boolean(path && markdownFile(path)); this.mode = position ? "source" : "preview";
     this.reading = false; this.truncated = false;
     if (path && cx) this.loadFile(cx);
   }
@@ -299,6 +300,7 @@ export default class Files extends View {
         const t = theme(), ext = path.includes(".") ? path.split(".").pop().toLowerCase() : "txt";
         const code = EditorState.new({ language: this.markdown ? "markdown" : LANG[ext] ?? ext, readonly: true,
           value,
+          initial_position: this.position ?? undefined,
           font_family: settings().font_family, font_size: 12,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         this.code?.release(); this.code = code; this.text = value;

@@ -5631,7 +5631,7 @@ mod tests {
             for id in overlays { this.close_overlay(&id, window, cx); }
             this.pane_term("terminal").unwrap().view.update(cx, |terminal, cx| {
                 terminal.cwd = Some(home);
-                terminal.write_fixture(b"./fixture\r\nfixture/README.md:3");
+                terminal.write_fixture(b"./fixture\r\nfixture/README.md:3:7");
                 cx.notify();
             });
         }));
@@ -5658,7 +5658,7 @@ mod tests {
             let pane = tab.root.find(&tab.focused_pane().unwrap()).unwrap();
             let Content::Mod { name, props } = pane.content().unwrap() else { panic!("expected a file mod"); };
             assert_eq!(name, "file-panel");
-            assert_eq!(props, &json!({"path":file.canonicalize().unwrap(), "on":null, "title":"README.md", "folder":actual_dir}));
+            assert_eq!(props, &json!({"path":file.canonicalize().unwrap(), "on":null, "title":"README.md", "folder":actual_dir, "position":{"line":3,"column":7}}));
             assert!(this.pane_term("terminal").is_some());
         });
     }

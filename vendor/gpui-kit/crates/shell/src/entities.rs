@@ -171,6 +171,13 @@ enum Record {
     },
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditorPosition {
+    line: std::num::NonZeroU32,
+    column: Option<std::num::NonZeroU32>,
+}
+
 // HERDR: script editor construction options, decoded before retaining any state.
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -184,6 +191,7 @@ pub(crate) struct EditorOptions {
     pub syntax: HashMap<String, String>,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
+    pub initial_position: Option<EditorPosition>,
 }
 
 impl Default for EditorOptions {
@@ -198,6 +206,7 @@ impl Default for EditorOptions {
             syntax: HashMap::new(),
             font_family: None,
             font_size: None,
+            initial_position: None,
         }
     }
 }
@@ -473,7 +482,14 @@ impl EntityStore {
             );
             state
         });
-        state.update(cx, |state, cx| state.set_value(options.value, window, cx));
+        state.update(cx, |state, cx| {
+            state.set_value(options.value, window, cx);
+            if let Some(position) = options.initial_position {
+                let line = position.line.get() - 1;
+                let column = position.column.map_or(0, |c| c.get() - 1);
+                state.set_initial_position(gpui_base::input::Position::new(line, column), cx);
+            }
+        });
         self.push(Record::Editor {
             state,
             font_family: options.font_family,

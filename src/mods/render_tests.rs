@@ -10,6 +10,29 @@ use std::{
 };
 
 struct Staged(PathBuf);
+
+#[gpui::test]
+fn source_position_is_visible_without_grabbing_focus(cx: &mut TestAppContext) {
+    use gpui::{Focusable, IntoElement, point, px, size};
+    use gpui_base::input::{EditorState, Position};
+    cx.update(gpui_base::init);
+    let (editor, window) = cx.add_window_view(|window, cx| {
+        let mut editor = EditorState::new(window, cx);
+        editor.set_readonly(true, cx);
+        editor.set_value("first\n".repeat(110) + "资料abcdef\n" + &"last\n".repeat(25), window, cx);
+        editor.set_initial_position(Position::new(110, 2), cx);
+        editor
+    });
+    window.draw(point(px(0.), px(0.)), size(px(360.), px(180.)), |_, _| editor.clone().into_any_element());
+    window.update(|window, cx| {
+        let editor = editor.read(cx);
+        assert_eq!(editor.cursor_position(), Position::new(110, 2));
+        assert!(editor.visible_row_range().unwrap().contains(&110));
+        assert!(!editor.focus_handle(cx).is_focused(window));
+        assert!(!editor.is_editable());
+    });
+}
+
 impl Staged {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);

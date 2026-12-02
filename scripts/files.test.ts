@@ -259,6 +259,20 @@ test("file panels ship the exact same bounded read-only viewer as Files", async 
   expect(await readFile(new URL("../defaults/mods/file-panel/files.js",import.meta.url),"utf8")).toBe(source);
 });
 
+test("a Markdown diagnostic link opens source with its original line and column", async () => {
+  const position = {line:42,column:3};
+  const h = previewHarness(async()=>"# Report\n".repeat(80), {path:"/work/report.md",on:"box",position});
+  await h.flush();
+  expect(h.reads).toEqual([["/work/report.md",{on:"box"}]]);
+  expect(h.nodes().find(n=>n.kind==="editor")?.value).toMatchObject({readonly:true,initial_position:position});
+  h.click("files-mode-preview");
+  expect(h.nodes().some(n=>n.kind==="markdown")).toBe(true);
+  h.setProps({path:"/work/report.md",on:"box",position:{line:53}});
+  h.nodes();
+  await h.flush();
+  expect(h.nodes().find(n=>n.kind==="editor")?.value.initial_position).toEqual({line:53});
+});
+
 test("folder right-click captures the exact tree path and leaves expansion unchanged", async () => {
   const h=previewHarness(async()=>""); await h.flush();
   h.view.entries.set("",[{name:"资料 $folder",dir:true},{name:"plain.txt",dir:false}]);

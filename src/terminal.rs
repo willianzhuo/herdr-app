@@ -67,7 +67,7 @@ enum LinkTarget {
 
 pub enum TerminalEvent {
     Peek(String),
-    OpenPath(PathBuf),
+    OpenPath(links::PathLink),
     TitleChanged,
     /// The program ended.
     Ended,

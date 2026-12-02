@@ -1,5 +1,5 @@
 use super::AppWindow;
-use crate::links::{self, Location};
+use crate::links::{self, Location, PathLink};
 use gpui::{Context, Window};
 use serde_json::json;
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ impl AppWindow {
         &mut self,
         address: &str,
         cwd: Option<PathBuf>,
-        path: PathBuf,
+        path: PathLink,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -37,7 +37,8 @@ impl AppWindow {
     fn show_path_link(&mut self, location: Location, space: String, on: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(file) = location.file {
             self.run("tab.new", json!({ "space": space, "name": file, "mod": "file-panel", "props": {
-                "path": location.path, "on": on, "title": file, "folder": location.folder
+                "path": location.path, "on": on, "title": file, "folder": location.folder,
+                "position": location.position
             }}), window, cx);
             return;
         }
