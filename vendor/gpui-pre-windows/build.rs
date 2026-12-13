@@ -1,6 +1,11 @@
 #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(embedded_hlsl)");
+    // Cross builds have no Windows SDK fxc.exe. Compile embedded sources
+    // with the system D3D compiler when the renderer starts.
+    #[cfg(not(target_os = "windows"))]
+    println!("cargo:rustc-cfg=embedded_hlsl");
     #[cfg(target_os = "windows")]
     {
         // Compile HLSL shaders

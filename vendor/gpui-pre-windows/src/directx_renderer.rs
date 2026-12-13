@@ -1792,13 +1792,14 @@ const BUFFER_COUNT: usize = 3;
 pub(crate) mod shader_resources {
     use anyhow::Result;
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, embedded_hlsl))]
+    use windows::{Win32::Graphics::Direct3D::ID3DBlob, core::PCSTR};
+    #[cfg(all(debug_assertions, not(embedded_hlsl)))]
     use windows::{
-        Win32::Graphics::Direct3D::{
-            Fxc::{D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompileFromFile},
-            ID3DBlob,
+        Win32::Graphics::Direct3D::Fxc::{
+            D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompileFromFile,
         },
-        core::{HSTRING, PCSTR},
+        core::HSTRING,
     };
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1824,17 +1825,17 @@ pub(crate) mod shader_resources {
     pub(crate) struct RawShaderBytes<'t> {
         inner: &'t [u8],
 
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, embedded_hlsl))]
         _blob: ID3DBlob,
     }
 
     impl<'t> RawShaderBytes<'t> {
         pub(crate) fn new(module: ShaderModule, target: ShaderTarget) -> Result<Self> {
-            #[cfg(not(debug_assertions))]
+            #[cfg(not(any(debug_assertions, embedded_hlsl)))]
             {
                 Ok(Self::from_bytes(module, target))
             }
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, embedded_hlsl))]
             {
                 let blob = build_shader_blob(module, target)?;
                 let inner = unsafe {
@@ -1851,7 +1852,7 @@ pub(crate) mod shader_resources {
             self.inner
         }
 
-        #[cfg(not(debug_assertions))]
+        #[cfg(not(any(debug_assertions, embedded_hlsl)))]
         fn from_bytes(module: ShaderModule, target: ShaderTarget) -> Self {
             let bytes = match module {
                 ShaderModule::Quad => match target {
@@ -1899,7 +1900,40 @@ pub(crate) mod shader_resources {
         }
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(embedded_hlsl)]
+    fn build_shader_blob(entry: ShaderModule, target: ShaderTarget) -> Result<ID3DBlob> {
+        use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
+        let source = match entry {
+            ShaderModule::EmojiRasterization => include_str!("color_text_raster.hlsl"),
+            _ => include_str!("shaders.hlsl"),
+        }
+        .replace(r#"#include "alpha_correction.hlsl""#, include_str!("alpha_correction.hlsl"));
+        let (suffix, profile) = match target {
+            ShaderTarget::Vertex => ("vertex", windows::core::s!("vs_4_1")),
+            ShaderTarget::Fragment => ("fragment", windows::core::s!("ps_4_1")),
+        };
+        let name = std::ffi::CString::new(format!("{}_{suffix}", entry.as_str()))?;
+        let mut blob = None;
+        // D3DCompile consumes the source and entry name synchronously.
+        unsafe {
+            D3DCompile(
+                source.as_ptr().cast(),
+                source.len(),
+                PCSTR::null(),
+                None,
+                None,
+                PCSTR(name.as_ptr().cast()),
+                profile,
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                0,
+                &mut blob,
+                None,
+            )?;
+        }
+        blob.ok_or_else(|| anyhow::anyhow!("No bytecode for {name:?}"))
+    }
+
+    #[cfg(all(debug_assertions, not(embedded_hlsl)))]
     pub(super) fn build_shader_blob(entry: ShaderModule, target: ShaderTarget) -> Result<ID3DBlob> {
         unsafe {
             use windows::Win32::Graphics::{
@@ -1965,10 +1999,10 @@ pub(crate) mod shader_resources {
         }
     }
 
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, embedded_hlsl)))]
     include!(concat!(env!("OUT_DIR"), "/shaders_bytes.rs"));
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, embedded_hlsl))]
     impl ShaderModule {
         pub fn as_str(self) -> &'static str {
             match self {

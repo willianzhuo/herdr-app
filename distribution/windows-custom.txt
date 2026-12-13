@@ -9,3 +9,6 @@ HERDR_APP_HOME overrides this location. The app stores settings outside the ZIP.
 Updates are manual. Quit the app and extract the next release into a new folder.
 Some optional tools require Python 3 (python3) and OpenSSH.
 https://github.com/willianzhuo/herdr-app/releases
+
+If VCRUNTIME140.dll is missing, install the Microsoft Visual C++ x64 Redistributable:
+https://aka.ms/vs/17/release/vc_redist.x64.exe
