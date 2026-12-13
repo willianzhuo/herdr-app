@@ -1,5 +1,7 @@
 # Herdr app
 
+Windows Custom builds default to `~/.config/herdr-custom` instead of `~/.config/herdr-app`. HERDR_APP_HOME still takes priority.
+
 <!-- Written by the Herdr app on every start. Edits here are overwritten. -->
 
 This folder is **the Herdr app's whole interface, as files**. The Herdr app

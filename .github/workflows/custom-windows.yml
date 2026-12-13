@@ -1,0 +1,55 @@
+name: custom windows zip
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Four-part Custom version
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      HERDR_CUSTOM_VERSION: ${{ inputs.version }}
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: 1.95.0
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.16.0
+      - name: Build and smoke test Windows Custom
+        shell: pwsh
+        run: |
+          if ($env:HERDR_CUSTOM_VERSION -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $folder = 'Herdr-Custom'
+          New-Item -ItemType Directory $folder
+          $exe = "$folder/HerdrCustom.exe"
+          Copy-Item target/release/herdr-app.exe $exe
+          Copy-Item LICENSE,THIRD-PARTY-NOTICES,distribution/windows-custom.txt $folder
+          $env:HERDR_APP_HOME = Join-Path $env:RUNNER_TEMP 'custom-check'
+          $env:HC_SESSION = 'custom-check'
+          $version = & "./$exe" --version | Out-String
+          if ($LASTEXITCODE -or $version.Trim() -ne "herdr-app $env:HERDR_CUSTOM_VERSION") { throw "Unexpected version $version" }
+          foreach ($mod in 'files','file-panel') {
+            & "./$exe" check "defaults/mods/$mod" | Out-Host
+            if ($LASTEXITCODE) { throw "Failed $mod check" }
+          }
+          $zip = "Herdr-Custom-$env:HERDR_CUSTOM_VERSION-windows-x64.zip"
+          Compress-Archive -Path $folder -DestinationPath $zip
+          Get-FileHash $zip | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: custom-windows-x64
+          path: Herdr-Custom-*-windows-x64.zip
+          if-no-files-found: error

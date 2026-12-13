@@ -1,0 +1,11 @@
+Herdr Custom - Windows x64 preview
+
+Extract the whole ZIP to a writable folder. Run HerdrCustom.exe.
+This preview is unsigned. Verify the ZIP SHA-256 against GitHub Releases.
+If prompted, install herdr-core with "Install it for me" or select your existing core.
+Core is separate and may share terminals with other Herdr clients.
+App configuration defaults to %USERPROFILE%\.config\herdr-custom.
+HERDR_APP_HOME overrides this location. The app stores settings outside the ZIP.
+Updates are manual. Quit the app and extract the next release into a new folder.
+Some optional tools require Python 3 (python3) and OpenSSH.
+https://github.com/willianzhuo/herdr-app/releases

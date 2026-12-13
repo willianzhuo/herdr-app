@@ -1,5 +1,7 @@
 # herdr-app: drive the person's window
 
+Windows Custom builds default to `~/.config/herdr-custom` instead of `~/.config/herdr-app`. HERDR_APP_HOME still takes priority.
+
 Herdr shows spaces, tabs and panes. herdr-core (`hc`) runs their terminals
 and keeps them alive when the window closes. Use `herdr-app` only to change
 what the person sees. For starting, reading, messaging, waiting on or cleaning

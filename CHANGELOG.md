@@ -2,7 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.13.16] - 2026-12-13
+
 ### New
+- Windows x64 Custom preview ships as a portable ZIP with its own app configuration directory.
 - **Open paths from terminal and agent output.** Cmd-click on macOS or Ctrl-click elsewhere opens a directory in Files or opens a file in a preview tab. SSH paths open on the terminal's machine.
 - **Jump to a file's source line.** Click a path ending in `:line`, `:line:column`, `:start-end` or `#Lstart-Lend` with the link modifier. The read-only Tab opens at that location.
 
